@@ -1,0 +1,13 @@
+# macOS
+.DS_Store
+
+# Python
+__pycache__/
+*.pyc
+
+# Perfetto UI versioned assets (source maps are huge, not needed)
+*.map
+
+# IDE
+.idea/
+.vscode/

@@ -1,0 +1,1162 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>Trace Viewer — Chrome Trace Event JSON</title>
+<style>
+  :root {
+    --bg: #1e1f24;
+    --bg2: #262930;
+    --bg3: #303340;
+    --fg: #e6e6e6;
+    --fg2: #9ea0a6;
+    --accent: #4aa3ff;
+    --accent2: #ff9a4a;
+    --border: #3a3d47;
+    --hover: rgba(255,255,255,0.06);
+    --selected: #f637ec;
+  }
+  html, body {
+    margin: 0; padding: 0; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-size: 13px;
+  }
+  #app { display: flex; flex-direction: column; height: 100vh; }
+
+  #toolbar {
+    background: var(--bg2);
+    border-bottom: 1px solid var(--border);
+    padding: 6px 10px;
+    display: flex; align-items: center; gap: 10px;
+    flex-shrink: 0; flex-wrap: wrap;
+  }
+  #toolbar .group { display: flex; align-items: center; gap: 6px; }
+  #toolbar .sep { width: 1px; height: 20px; background: var(--border); }
+  button, label.btn {
+    background: var(--bg3); color: var(--fg);
+    border: 1px solid var(--border); border-radius: 4px;
+    padding: 4px 10px; cursor: pointer; font: inherit;
+  }
+  button:hover, label.btn:hover { background: #3c4050; }
+  input[type=text], input[type=search] {
+    background: var(--bg3); color: var(--fg); border: 1px solid var(--border);
+    border-radius: 4px; padding: 4px 8px; font: inherit; width: 200px;
+  }
+  input:focus { outline: none; border-color: var(--accent); }
+  #fileInput { display: none; }
+  .label { color: var(--fg2); font-size: 12px; }
+  .value { color: var(--fg); font-weight: 500; font-variant-numeric: tabular-nums; }
+
+  #dropzone {
+    position: absolute; inset: 0; background: rgba(74,163,255,0.15);
+    border: 3px dashed var(--accent); display: none;
+    align-items: center; justify-content: center; pointer-events: none;
+    z-index: 1000; font-size: 22px; color: var(--accent);
+  }
+  #dropzone.active { display: flex; }
+
+  #main { flex: 1; display: flex; min-height: 0; position: relative; }
+  #labels {
+    width: 230px; flex-shrink: 0;
+    background: var(--bg2); border-right: 1px solid var(--border);
+    overflow: hidden; position: relative;
+  }
+  #labelsCanvas { display: block; width: 100%; height: 100%; }
+  #timelineWrap { flex: 1; position: relative; overflow: hidden; }
+  #timelineCanvas { display: block; width: 100%; height: 100%; cursor: crosshair; }
+
+  #tooltip {
+    position: absolute; background: rgba(0,0,0,0.94); color: var(--fg);
+    padding: 8px 10px; border-radius: 4px; font-size: 12px;
+    pointer-events: none; max-width: 420px; z-index: 100; display: none;
+    border: 1px solid var(--border); line-height: 1.55;
+    box-shadow: 0 4px 14px rgba(0,0,0,0.5);
+    font-variant-numeric: tabular-nums;
+  }
+  #tooltip .k { color: var(--fg2); display: inline-block; min-width: 64px; }
+  #tooltip .v { color: var(--fg); }
+  #tooltip .name { color: var(--accent); font-weight: 600; margin-bottom: 4px; word-break: break-all; }
+
+  #status {
+    background: var(--bg2); border-top: 1px solid var(--border);
+    padding: 4px 10px; font-size: 12px; color: var(--fg2);
+    display: flex; gap: 20px; flex-shrink: 0;
+    font-variant-numeric: tabular-nums;
+  }
+  #status .item { display: flex; gap: 6px; }
+
+  #empty {
+    position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 16px;
+    color: var(--fg2); pointer-events: none; padding: 20px; text-align: center;
+  }
+  #empty h1 { color: var(--fg); margin: 0; font-weight: 400; font-size: 22px; }
+  #empty .hint { font-size: 14px; max-width: 460px; line-height: 1.6; }
+  #empty kbd {
+    background: var(--bg3); border: 1px solid var(--border); border-radius: 3px;
+    padding: 1px 6px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+  }
+
+  #help {
+    position: absolute; top: 50px; right: 10px; background: var(--bg2);
+    border: 1px solid var(--border); border-radius: 6px; padding: 14px 18px;
+    font-size: 12px; display: none; z-index: 200; max-width: 360px;
+    box-shadow: 0 6px 18px rgba(0,0,0,0.6);
+  }
+  #help.show { display: block; }
+  #help h3 { margin: 0 0 8px 0; font-size: 13px; color: var(--accent); }
+  #help table { width: 100%; border-collapse: collapse; }
+  #help td { padding: 2px 0; }
+  #help td:first-child { color: var(--fg2); padding-right: 14px; white-space: nowrap; }
+  #help kbd {
+    background: var(--bg3); border: 1px solid var(--border); border-radius: 3px;
+    padding: 1px 5px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 10px;
+  }
+
+  #progress {
+    position: absolute; top: 0; left: 0; right: 0; height: 3px;
+    background: transparent; z-index: 500; display: none;
+  }
+  #progress.show { display: block; }
+  #progress .bar {
+    height: 100%; background: var(--accent); width: 0%;
+    transition: width 0.15s;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="toolbar">
+    <div class="group">
+      <label class="btn" for="fileInput">📂 打开 JSON</label>
+      <input type="file" id="fileInput" accept=".json,application/json">
+      <span id="fileName" class="label">未加载（拖拽 JSON 文件到此页面即可）</span>
+    </div>
+    <div class="sep"></div>
+    <div class="group">
+      <span class="label">事件:</span><span id="evCount" class="value">—</span>
+      <span class="label">泳道:</span><span id="laneCount" class="value">—</span>
+      <span class="label">时间:</span><span id="timeRange" class="value">—</span>
+    </div>
+    <div class="sep"></div>
+    <div class="group">
+      <button id="btnFit" title="适应窗口 (F / 0)">⊡ 全览</button>
+      <button id="btnZoomIn" title="放大 (+)">＋</button>
+      <button id="btnZoomOut" title="缩小 (-)">−</button>
+    </div>
+    <div class="sep"></div>
+    <div class="group">
+      <span class="label">搜索:</span>
+      <input type="search" id="search" placeholder="指令名 / sn / pc 子串">
+      <span id="searchCount" class="label"></span>
+    </div>
+    <div class="sep"></div>
+    <div class="group">
+      <button id="btnHelp" title="快捷键">❓</button>
+    </div>
+  </div>
+
+  <div id="help">
+    <h3>快捷键 / 操作 (Perfetto 风格)</h3>
+    <table>
+      <tr><td><kbd>W</kbd> / <kbd>S</kbd></td><td>放大 / 缩小（围绕屏幕中心）</td></tr>
+      <tr><td><kbd>A</kbd> / <kbd>D</kbd></td><td>向左 / 向右平移</td></tr>
+      <tr><td>左键拖拽</td><td><b>框选时间范围</b>（显示 Δt）</td></tr>
+      <tr><td>Shift + 拖拽</td><td>平移视图</td></tr>
+      <tr><td>Ctrl/⌘ + 滚轮</td><td>缩放（围绕光标）</td></tr>
+      <tr><td>滚轮</td><td>垂直滚动 lane 列表</td></tr>
+      <tr><td>单击事件</td><td>选中，高亮同 sn 事件</td></tr>
+      <tr><td><kbd>,</kbd> / <kbd>.</kbd></td><td>跳到同 lane 上一个 / 下一个事件</td></tr>
+      <tr><td><kbd>F</kbd></td><td>居中选中事件 / 适应全部</td></tr>
+      <tr><td><kbd>0</kbd></td><td>适应全部</td></tr>
+      <tr><td><kbd>Esc</kbd></td><td>清除选择 / 框选</td></tr>
+      <tr><td><kbd>?</kbd></td><td>显示 / 隐藏帮助</td></tr>
+    </table>
+  </div>
+
+  <div id="main">
+    <div id="labels"><canvas id="labelsCanvas"></canvas></div>
+    <div id="timelineWrap">
+      <canvas id="timelineCanvas"></canvas>
+      <div id="empty">
+        <h1>🔬 Chrome Trace Event 查看器</h1>
+        <div class="hint">
+          拖拽 JSON 文件到此处，或点击左上角 <kbd>📂 打开 JSON</kbd> 按钮。<br>
+          支持 Chrome Trace Event 格式（<code>traceEvents</code> 数组），<br>
+          含 gem5 / Perfetto / chrome://tracing 导出的 trace。<br><br>
+          所有处理在浏览器本地完成，无需联网。
+        </div>
+      </div>
+      <div id="dropzone"><span>📥 释放文件以打开</span></div>
+      <div id="tooltip"></div>
+      <div id="progress"><div class="bar"></div></div>
+    </div>
+  </div>
+
+  <div id="status">
+    <div class="item"><span class="k">光标时间:</span><span class="v" id="stCursor">—</span></div>
+    <div class="item"><span class="k">视图:</span><span class="v" id="stRange">—</span></div>
+    <div class="item"><span class="k">缩放:</span><span class="v" id="stZoom">—</span></div>
+    <div class="item"><span class="k">悬浮:</span><span class="v" id="stHover">—</span></div>
+  </div>
+</div>
+<script>
+'use strict';
+const state = {
+  events: [], lanes: [], laneMap: new Map(),
+  tMin: 0, tMax: 1,
+  viewT0: 0, viewT1: 1, viewY: 0,
+  canvasW: 100, canvasH: 100, rowH: 22, totalH: 0,
+  hoverEvent: -1, selectedEvent: -1, selectedSn: null,
+  searchRe: null, searchMatches: 0,
+  // Mouse mode: 'none' | 'select' (default drag) | 'pan' (shift+drag)
+  mouseMode: 'none',
+  dragStartX: 0, dragStartY: 0,
+  dragStartT0: 0, dragStartT1: 0, dragStartViewY: 0,
+  // Active range selection (t0,t1 are time-domain, set during drag)
+  selection: null, // null | {t0, t1}
+  colorByKey: new Map(),
+};
+
+const $ = id => document.getElementById(id);
+const fileInput = $('fileInput'), fileName = $('fileName');
+const evCount = $('evCount'), laneCount = $('laneCount'), timeRange = $('timeRange');
+const tlCanvas = $('timelineCanvas'), lbCanvas = $('labelsCanvas');
+const tlCtx = tlCanvas.getContext('2d'), lbCtx = lbCanvas.getContext('2d');
+const tooltip = $('tooltip'), empty = $('empty'), dropzone = $('dropzone');
+const stCursor = $('stCursor'), stRange = $('stRange'), stZoom = $('stZoom'), stHover = $('stHover');
+const searchInput = $('search'), searchCount = $('searchCount');
+const progress = $('progress'), progressBar = progress.querySelector('.bar');
+const helpBox = $('help');
+
+function colorForKey(key) {
+  if (state.colorByKey.has(key)) return state.colorByKey.get(key);
+  let h = 0;
+  for (let i = 0; i < key.length; i++) {
+    h = ((h << 5) - h) + key.charCodeAt(i);
+    h |= 0;
+  }
+  const hue = Math.abs(h) % 360;
+  const c = { fill: 'hsl(' + hue + ', 55%, 48%)', stroke: 'hsl(' + hue + ', 60%, 38%)', text: '#fff' };
+  state.colorByKey.set(key, c);
+  return c;
+}
+
+fileInput.addEventListener('change', e => { const f = e.target.files[0]; if (f) loadFile(f); });
+window.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('active'); });
+window.addEventListener('dragleave', e => {
+  if (e.target === document.documentElement || !e.relatedTarget) dropzone.classList.remove('active');
+});
+window.addEventListener('drop', e => {
+  e.preventDefault();
+  dropzone.classList.remove('active');
+  if (e.dataTransfer.files.length) loadFile(e.dataTransfer.files[0]);
+});
+
+function showProgress(p) {
+  if (p === null) { progress.classList.remove('show'); return; }
+  progress.classList.add('show');
+  progressBar.style.width = (p * 100).toFixed(1) + '%';
+}
+
+async function loadFile(file) {
+  fileName.textContent = '加载中: ' + file.name + ' (' + (file.size/1024/1024).toFixed(1) + 'MB)';
+  showProgress(0.05);
+  try {
+    const text = await readFileAsText(file, p => showProgress(0.05 + p * 0.50));
+    showProgress(0.6);
+    await new Promise(r => setTimeout(r, 10));
+    const data = JSON.parse(text);
+    showProgress(0.75);
+    await new Promise(r => setTimeout(r, 10));
+    ingest(data);
+    showProgress(1.0);
+    setTimeout(() => showProgress(null), 200);
+    fileName.textContent = file.name + ' (' + (file.size/1024/1024).toFixed(1) + 'MB)';
+    empty.style.display = 'none';
+    fitAll();
+    render();
+  } catch (err) {
+    console.error(err);
+    fileName.textContent = '❌ 加载失败: ' + err.message;
+    showProgress(null);
+  }
+}
+
+function readFileAsText(file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onprogress = e => { if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total); };
+    r.onload = () => resolve(r.result);
+    r.onerror = () => reject(new Error('读取文件失败'));
+    r.readAsText(file);
+  });
+}
+
+function ingest(data) {
+  let raw;
+  if (Array.isArray(data)) raw = data;
+  else if (Array.isArray(data.traceEvents)) raw = data.traceEvents;
+  else throw new Error('未找到 traceEvents 数组');
+
+  const events = [];
+  let tMin = Infinity, tMax = -Infinity;
+  const beStacks = new Map();
+
+  for (let i = 0; i < raw.length; i++) {
+    const e = raw[i];
+    if (!e || typeof e !== 'object') continue;
+    const ph = e.ph;
+    if (ph === 'X') {
+      const ts = +e.ts, dur = +e.dur || 0;
+      if (!isFinite(ts)) continue;
+      events.push({
+        name: String(e.name || ''),
+        cat: String(e.cat || ''),
+        pid: e.pid != null ? e.pid : 0,
+        tid: e.tid != null ? e.tid : 0,
+        ts: ts, dur: dur,
+        args: e.args || {},
+        ph: 'X'
+      });
+      if (ts < tMin) tMin = ts;
+      if (ts + dur > tMax) tMax = ts + dur;
+    } else if (ph === 'B') {
+      const k = e.pid + '|' + e.tid + '|' + e.name;
+      let stk = beStacks.get(k);
+      if (!stk) { stk = []; beStacks.set(k, stk); }
+      stk.push(e);
+    } else if (ph === 'E') {
+      const k = e.pid + '|' + e.tid + '|' + e.name;
+      const stk = beStacks.get(k);
+      if (stk && stk.length) {
+        const b = stk.pop();
+        const ts = +b.ts, te = +e.ts;
+        if (isFinite(ts) && isFinite(te)) {
+          events.push({
+            name: String(b.name || ''),
+            cat: String(b.cat || ''),
+            pid: b.pid != null ? b.pid : 0,
+            tid: b.tid != null ? b.tid : 0,
+            ts: ts, dur: te - ts,
+            args: Object.assign({}, b.args || {}, e.args || {}),
+            ph: 'X'
+          });
+          if (ts < tMin) tMin = ts;
+          if (te > tMax) tMax = te;
+        }
+      }
+    } else if (ph === 'i' || ph === 'I') {
+      const ts = +e.ts;
+      if (!isFinite(ts)) continue;
+      events.push({
+        name: String(e.name || ''),
+        cat: String(e.cat || ''),
+        pid: e.pid != null ? e.pid : 0,
+        tid: e.tid != null ? e.tid : 0,
+        ts: ts, dur: 0,
+        args: e.args || {},
+        ph: 'i'
+      });
+      if (ts < tMin) tMin = ts;
+      if (ts > tMax) tMax = ts;
+    }
+  }
+
+  if (events.length === 0) throw new Error('没有可显示的事件 (需要 ph=X / B+E / i)');
+  if (!isFinite(tMin)) tMin = 0;
+  if (!isFinite(tMax)) tMax = tMin + 1;
+  if (tMax <= tMin) tMax = tMin + 1;
+
+  // Group by (pid, tid). cat is shown as event color, not lane partitioning.
+  // This matches Perfetto convention where tid is the visual lane.
+  const laneMap = new Map();
+  const lanes = [];
+  for (let i = 0; i < events.length; i++) {
+    const ev = events[i];
+    const key = ev.pid + '|' + ev.tid;
+    let li = laneMap.get(key);
+    if (li === undefined) {
+      li = lanes.length;
+      laneMap.set(key, li);
+      lanes.push({
+        key: key, pid: ev.pid, tid: ev.tid,
+        cats: new Set(),
+        label: 'tid ' + ev.tid,
+        events: [],
+        maxDepth: 0,
+      });
+    }
+    lanes[li].events.push(i);
+    if (ev.cat) lanes[li].cats.add(ev.cat);
+  }
+
+  // For each lane: sort by ts, then run sweep-line stacking to assign
+  // each event a `depth` (row inside the lane). Overlapping intervals stack.
+  // Algorithm: keep an array `stackEnds[d]` = end time of slot d. For each
+  // event in ts order, pick the lowest d with stackEnds[d] <= ev.ts and assign
+  // depth=d. Tiebreak by longer duration first so big slices stay at depth 0.
+  for (const ln of lanes) {
+    ln.events.sort((a, b) => {
+      const ea = events[a], eb = events[b];
+      if (ea.ts !== eb.ts) return ea.ts - eb.ts;
+      // Among events starting at the same ts, place longer ones first so they
+      // occupy the lower depth.
+      return eb.dur - ea.dur;
+    });
+    const stackEnds = []; // stackEnds[d] = current end-time of slot d
+    let maxDepth = 0;
+    for (let i = 0; i < ln.events.length; i++) {
+      const ev = events[ln.events[i]];
+      let d = 0;
+      // Treat 0-duration events as 1-unit so identical-ts events still stack.
+      const evEnd = ev.ts + Math.max(ev.dur, 0);
+      while (d < stackEnds.length && stackEnds[d] > ev.ts) d++;
+      ev.depth = d;
+      stackEnds[d] = evEnd;
+      if (d > maxDepth) maxDepth = d;
+    }
+    ln.maxDepth = maxDepth;
+    if (ln.cats.size > 0) {
+      const arr = [...ln.cats];
+      ln.label = (arr.length <= 2 ? arr.join('/') : arr[0] + '+') + ' · tid ' + ln.tid;
+    }
+  }
+  lanes.sort((a, b) => a.pid !== b.pid ? a.pid - b.pid : a.tid - b.tid);
+  laneMap.clear();
+  // Precompute each lane's y-offset (cumulative sum) and height. rowH is the
+  // height of a single slice row; a lane with maxDepth=N occupies (N+1) rows.
+  const rowH = state.rowH;
+  let yAcc = 0;
+  for (let i = 0; i < lanes.length; i++) {
+    const ln = lanes[i];
+    ln.h = (ln.maxDepth + 1) * rowH;
+    ln.y = yAcc;
+    yAcc += ln.h;
+    laneMap.set(ln.key, i);
+  }
+  state.totalH = yAcc;
+
+  state.events = events;
+  state.lanes = lanes;
+  state.laneMap = laneMap;
+  state.tMin = tMin;
+  state.tMax = tMax;
+
+  evCount.textContent = events.length.toLocaleString();
+  laneCount.textContent = lanes.length.toString();
+  timeRange.textContent = formatT(tMin) + ' ~ ' + formatT(tMax) + '  (Δ ' + formatT(tMax - tMin) + ')';
+}
+
+function formatT(t) {
+  if (!isFinite(t)) return '—';
+  const a = Math.abs(t);
+  if (a >= 1e9) return (t / 1e9).toFixed(2) + 'G';
+  if (a >= 1e6) return (t / 1e6).toFixed(2) + 'M';
+  if (a >= 1e3) return (t / 1e3).toFixed(2) + 'k';
+  return t.toFixed(0);
+}
+
+function timeToX(t) { return ((t - state.viewT0) / (state.viewT1 - state.viewT0)) * state.canvasW; }
+function xToTime(x) { return state.viewT0 + (x / state.canvasW) * (state.viewT1 - state.viewT0); }
+function laneToY(i) { return state.lanes[i].y - state.viewY; }
+function yToLane(y) {
+  // y is canvas-relative; convert to world y then binary search.
+  const wy = y + state.viewY;
+  if (wy < 0 || state.lanes.length === 0) return -1;
+  let lo = 0, hi = state.lanes.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    const ln = state.lanes[mid];
+    if (wy < ln.y) hi = mid;
+    else if (wy >= ln.y + ln.h) lo = mid + 1;
+    else return mid;
+  }
+  return -1;
+}
+// Find the index of the lane containing world-y, or the first lane whose
+// top is >= worldY when not exactly inside any. Used to bound visible lanes.
+function findLaneAtY(worldY) {
+  const lanes = state.lanes;
+  if (lanes.length === 0) return 0;
+  let lo = 0, hi = lanes.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (lanes[mid].y + lanes[mid].h <= worldY) lo = mid + 1;
+    else hi = mid;
+  }
+  return Math.min(lanes.length - 1, lo);
+}
+
+function fitAll() {
+  const pad = Math.max(1, (state.tMax - state.tMin) * 0.02);
+  state.viewT0 = state.tMin - pad;
+  state.viewT1 = state.tMax + pad;
+  state.viewY = 0;
+}
+
+function zoomAt(px, factor) {
+  const t = xToTime(px);
+  const newSpan = (state.viewT1 - state.viewT0) * factor;
+  const minSpan = 0.001;
+  const maxSpan = (state.tMax - state.tMin) * 100 || 1e6;
+  const clamped = Math.max(minSpan, Math.min(maxSpan, newSpan));
+  const ratio = (t - state.viewT0) / (state.viewT1 - state.viewT0);
+  state.viewT0 = t - ratio * clamped;
+  state.viewT1 = state.viewT0 + clamped;
+}
+
+function panTime(dt) { state.viewT0 += dt; state.viewT1 += dt; }
+function panY(dy) {
+  state.viewY = Math.max(0, Math.min(state.viewY + dy,
+    Math.max(0, state.totalH - state.canvasH)));
+}
+
+function resizeCanvases() {
+  const dpr = window.devicePixelRatio || 1;
+  const tw = tlCanvas.clientWidth, th = tlCanvas.clientHeight;
+  tlCanvas.width = tw * dpr; tlCanvas.height = th * dpr;
+  tlCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  state.canvasW = tw; state.canvasH = th;
+  const lw = lbCanvas.clientWidth, lh = lbCanvas.clientHeight;
+  lbCanvas.width = lw * dpr; lbCanvas.height = lh * dpr;
+  lbCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+
+window.addEventListener('resize', () => { resizeCanvases(); render(); });
+
+let rafPending = false;
+function render() {
+  if (rafPending) return;
+  rafPending = true;
+  requestAnimationFrame(() => {
+    rafPending = false;
+    drawTimeline();
+    drawSelection();
+    drawLabels();
+    updateStatus();
+  });
+}
+
+function drawSelection() {
+  if (!state.selection) return;
+  const w = state.canvasW, h = state.canvasH;
+  const t0 = state.selection.t0, t1 = state.selection.t1;
+  const pxPerT = w / (state.viewT1 - state.viewT0);
+  let x0 = (t0 - state.viewT0) * pxPerT;
+  let x1 = (t1 - state.viewT0) * pxPerT;
+  if (x1 < x0) { const t = x0; x0 = x1; x1 = t; }
+  if (x1 < 0 || x0 > w) return;
+  const cx0 = Math.max(-2, x0), cx1 = Math.min(w + 2, x1);
+
+  // Semi-transparent fill
+  tlCtx.fillStyle = 'rgba(74, 163, 255, 0.18)';
+  tlCtx.fillRect(cx0, 0, cx1 - cx0, h);
+  // Edge lines
+  tlCtx.strokeStyle = '#4aa3ff';
+  tlCtx.lineWidth = 1;
+  tlCtx.beginPath();
+  tlCtx.moveTo(Math.round(x0) + 0.5, 0); tlCtx.lineTo(Math.round(x0) + 0.5, h);
+  tlCtx.moveTo(Math.round(x1) + 0.5, 0); tlCtx.lineTo(Math.round(x1) + 0.5, h);
+  tlCtx.stroke();
+
+  // Count events that overlap [t0, t1] across all lanes.
+  let evCount = 0;
+  const events = state.events;
+  for (let i = 0; i < state.lanes.length; i++) {
+    const lane = state.lanes[i];
+    // Binary search for first event with ts+dur > t0
+    let lo = 0, hi = lane.events.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      const e = events[lane.events[mid]];
+      if (e.ts + e.dur <= t0) lo = mid + 1; else hi = mid;
+    }
+    for (let k = lo; k < lane.events.length; k++) {
+      const e = events[lane.events[k]];
+      if (e.ts >= t1) break;
+      evCount++;
+    }
+  }
+
+  const dt = t1 - t0;
+  const ipc = dt > 0 ? evCount / dt : 0;
+
+  // Label: Δt + event count + IPC, stacked in 2 rows
+  tlCtx.font = '12px ui-monospace, Menlo, Consolas, monospace';
+  const line1 = 'Δt = ' + formatT(dt) + ' , ' + evCount.toLocaleString() + ' events';
+  const line2 = 'IPC = ' + (ipc >= 1 ? ipc.toFixed(2) : (ipc >= 0.01 ? ipc.toFixed(4) : ipc.toExponential(2)));
+  const tw1 = tlCtx.measureText(line1).width;
+  const tw2 = tlCtx.measureText(line2).width;
+  const tw = Math.max(tw1, tw2);
+  const padX = 8, padY = 4;
+  const bh = 40; // 2 rows
+  const bw = tw + padX * 2;
+  let bx = (x0 + x1) / 2 - bw / 2;
+  bx = Math.max(4, Math.min(w - bw - 4, bx));
+  const by = 6;
+  tlCtx.fillStyle = 'rgba(20, 24, 32, 0.92)';
+  tlCtx.strokeStyle = '#4aa3ff';
+  tlCtx.lineWidth = 1;
+  tlCtx.beginPath();
+  tlCtx.rect(bx + 0.5, by + 0.5, bw, bh);
+  tlCtx.fill();
+  tlCtx.stroke();
+  tlCtx.fillStyle = '#cfe8ff';
+  tlCtx.textBaseline = 'middle';
+  tlCtx.fillText(line1, bx + padX, by + bh / 2 - 8);
+  // IPC row: highlight if result is reasonable
+  tlCtx.fillStyle = ipc > 0 && ipc < 10 ? '#4aa3ff' : '#cfe8ff';
+  tlCtx.fillText(line2, bx + padX, by + bh / 2 + 8);
+}
+
+function drawTimeline() {
+  const w = state.canvasW, h = state.canvasH;
+  tlCtx.fillStyle = '#1e1f24';
+  tlCtx.fillRect(0, 0, w, h);
+  if (state.lanes.length === 0) return;
+
+  const topLane = Math.max(0, findLaneAtY(state.viewY));
+  const botLane = Math.min(state.lanes.length, findLaneAtY(state.viewY + h) + 1);
+
+  for (let i = topLane; i < botLane; i++) {
+    const ln = state.lanes[i];
+    const y = laneToY(i);
+    if (i % 2 === 0) {
+      tlCtx.fillStyle = '#23252c';
+      tlCtx.fillRect(0, y, w, ln.h);
+    }
+    tlCtx.strokeStyle = '#2c2f37';
+    tlCtx.lineWidth = 1;
+    tlCtx.beginPath();
+    tlCtx.moveTo(0, y + ln.h + 0.5);
+    tlCtx.lineTo(w, y + ln.h + 0.5);
+    tlCtx.stroke();
+  }
+
+  drawTimeGrid();
+
+  const tSpan = state.viewT1 - state.viewT0;
+  const pxPerT = w / tSpan;
+  const selectedSn = state.selectedSn;
+  const searchRe = state.searchRe;
+
+  const rowH = state.rowH;
+  for (let i = topLane; i < botLane; i++) {
+    const lane = state.lanes[i];
+    const y = laneToY(i);
+    const evH = rowH - 4;
+    if (evH < 2) continue;
+
+    let lo = 0, hi = lane.events.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      const e = state.events[lane.events[mid]];
+      if (e.ts + e.dur < state.viewT0) lo = mid + 1; else hi = mid;
+    }
+
+    const bucketMode = pxPerT < 0.5;
+    if (bucketMode) {
+      // Density mode, but still respect depth so stacked rows remain visible.
+      const baseColor = colorForKey(lane.cats && lane.cats.size > 0 ? [...lane.cats][0] : lane.key);
+      const rows = lane.maxDepth + 1;
+      const density = new Float32Array(w * rows);
+      for (let k = lo; k < lane.events.length; k++) {
+        const e = state.events[lane.events[k]];
+        if (e.ts > state.viewT1) break;
+        const d = e.depth | 0;
+        const x0 = Math.max(0, (e.ts - state.viewT0) * pxPerT);
+        const x1 = Math.min(w, (e.ts + Math.max(e.dur, 1 / pxPerT) - state.viewT0) * pxPerT);
+        const a = Math.max(0, Math.floor(x0));
+        const b = Math.min(w - 1, Math.floor(x1));
+        const off = d * w;
+        for (let x = a; x <= b; x++) density[off + x] += 1;
+      }
+      let maxD = 1;
+      for (let i2 = 0; i2 < density.length; i2++) if (density[i2] > maxD) maxD = density[i2];
+      tlCtx.fillStyle = baseColor.fill;
+      for (let d = 0; d < rows; d++) {
+        const rowY = y + 2 + d * rowH;
+        const off = d * w;
+        for (let x = 0; x < w; x++) {
+          const v = density[off + x];
+          if (v <= 0) continue;
+          const intensity = Math.min(1, v / Math.max(1, maxD * 0.6));
+          tlCtx.globalAlpha = 0.3 + 0.7 * intensity;
+          tlCtx.fillRect(x, rowY, 1, evH);
+        }
+      }
+      tlCtx.globalAlpha = 1;
+    } else {
+      for (let k = lo; k < lane.events.length; k++) {
+        const e = state.events[lane.events[k]];
+        if (e.ts > state.viewT1) break;
+        const x0 = (e.ts - state.viewT0) * pxPerT;
+        const x1 = (e.ts + Math.max(e.dur, 0) - state.viewT0) * pxPerT;
+        const px = Math.max(-1, x0);
+        const pw = Math.max(1, x1 - x0);
+        if (px + pw < 0 || px > w) continue;
+        // Stack by depth: each event sits on its own row inside the lane.
+        const evY = y + 2 + (e.depth | 0) * rowH;
+        const c = colorForKey(e.cat || lane.key);
+        let isMatch = false, isSelected = false;
+        if (selectedSn !== null && e.args && e.args.sn !== undefined && String(e.args.sn) === String(selectedSn)) isSelected = true;
+        if (searchRe) {
+          if (searchRe.test(e.name)) isMatch = true;
+          else if (e.args) {
+            if (e.args.sn !== undefined && searchRe.test(String(e.args.sn))) isMatch = true;
+            else if (e.args.pc !== undefined && searchRe.test(String(e.args.pc))) isMatch = true;
+          }
+        }
+        if (isSelected) tlCtx.fillStyle = '#f637ec';
+        else if (isMatch) tlCtx.fillStyle = '#ffeb3b';
+        else tlCtx.fillStyle = c.fill;
+        tlCtx.fillRect(px, evY, pw, evH);
+        if (isSelected) {
+          tlCtx.strokeStyle = '#fff';
+          tlCtx.lineWidth = 1.5;
+          tlCtx.strokeRect(px + 0.5, evY + 0.5, pw - 1, evH - 1);
+        }
+        if (pw > 40 && evH >= 12) {
+          tlCtx.fillStyle = isMatch || isSelected ? '#000' : '#fff';
+          tlCtx.font = '11px ui-monospace, SFMono-Regular, Menlo, monospace';
+          tlCtx.textBaseline = 'middle';
+          tlCtx.save();
+          tlCtx.beginPath();
+          tlCtx.rect(Math.max(0, px) + 2, evY, Math.min(w, px + pw) - Math.max(0, px) - 4, evH);
+          tlCtx.clip();
+          tlCtx.fillText(e.name, Math.max(2, px + 3), evY + evH / 2);
+          tlCtx.restore();
+        }
+      }
+    }
+  }
+
+  if (state.hoverEvent >= 0) {
+    const e = state.events[state.hoverEvent];
+    const lkey = e.pid + '|' + e.tid;
+    const li = state.laneMap.get(lkey);
+    if (li !== undefined) {
+      const ln = state.lanes[li];
+      const y = laneToY(li);
+      if (y > -ln.h && y < h) {
+        const x0 = (e.ts - state.viewT0) * pxPerT;
+        const x1 = (e.ts + Math.max(e.dur, 0) - state.viewT0) * pxPerT;
+        const px = Math.max(-1, x0);
+        const pw = Math.max(2, x1 - x0);
+        const evY = y + 2 + (e.depth | 0) * state.rowH;
+        tlCtx.strokeStyle = '#4aa3ff';
+        tlCtx.lineWidth = 2;
+        tlCtx.strokeRect(px - 0.5, evY + 0.5, pw + 1, state.rowH - 3);
+      }
+    }
+  }
+}
+
+function drawTimeGrid() {
+  const w = state.canvasW, h = state.canvasH;
+  const span = state.viewT1 - state.viewT0;
+  if (span <= 0) return;
+  const targetPx = 100;
+  const targetSpan = span * targetPx / w;
+  const p10 = Math.pow(10, Math.floor(Math.log10(targetSpan)));
+  let step = p10;
+  const ratio = targetSpan / p10;
+  if (ratio >= 5) step = p10 * 5;
+  else if (ratio >= 2) step = p10 * 2;
+
+  tlCtx.strokeStyle = 'rgba(255,255,255,0.05)';
+  tlCtx.lineWidth = 1;
+  tlCtx.fillStyle = 'rgba(255,255,255,0.45)';
+  tlCtx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
+  tlCtx.textBaseline = 'top';
+
+  const t0 = Math.ceil(state.viewT0 / step) * step;
+  for (let t = t0; t <= state.viewT1; t += step) {
+    const x = timeToX(t);
+    tlCtx.beginPath();
+    tlCtx.moveTo(x + 0.5, 0);
+    tlCtx.lineTo(x + 0.5, h);
+    tlCtx.stroke();
+    tlCtx.fillText(formatT(t), x + 3, 2);
+  }
+}
+
+function drawLabels() {
+  const w = lbCanvas.clientWidth, h = lbCanvas.clientHeight;
+  lbCtx.fillStyle = '#262930';
+  lbCtx.fillRect(0, 0, w, h);
+  if (state.lanes.length === 0) return;
+
+  const topLane = Math.max(0, findLaneAtY(state.viewY));
+  const botLane = Math.min(state.lanes.length, findLaneAtY(state.viewY + h) + 1);
+
+  lbCtx.font = '12px -apple-system, BlinkMacSystemFont, sans-serif';
+  lbCtx.textBaseline = 'middle';
+
+  for (let i = topLane; i < botLane; i++) {
+    const lane = state.lanes[i];
+    const y = laneToY(i);
+    const lh = lane.h;
+    if (i % 2 === 0) {
+      lbCtx.fillStyle = '#2b2e36';
+      lbCtx.fillRect(0, y, w, lh);
+    }
+    const c = colorForKey(lane.key);
+    lbCtx.fillStyle = c.fill;
+    lbCtx.fillRect(0, y + 2, 4, lh - 4);
+    lbCtx.fillStyle = '#e6e6e6';
+    const cnt = lane.events.length;
+    const txt = lane.label + '  (' + (cnt > 999 ? (cnt/1000).toFixed(1)+'k' : cnt) + ')';
+    lbCtx.save();
+    lbCtx.beginPath();
+    lbCtx.rect(8, y, w - 10, lh);
+    lbCtx.clip();
+    lbCtx.fillText(txt, 10, y + lh / 2);
+    lbCtx.restore();
+    lbCtx.strokeStyle = '#2c2f37';
+    lbCtx.lineWidth = 1;
+    lbCtx.beginPath();
+    lbCtx.moveTo(0, y + lh + 0.5);
+    lbCtx.lineTo(w, y + lh + 0.5);
+    lbCtx.stroke();
+  }
+}
+
+function updateStatus() {
+  stRange.textContent = formatT(state.viewT0) + ' ~ ' + formatT(state.viewT1) +
+    '  (Δ ' + formatT(state.viewT1 - state.viewT0) + ')';
+  const totalSpan = state.tMax - state.tMin;
+  const viewSpan = state.viewT1 - state.viewT0;
+  const zoom = totalSpan / viewSpan;
+  stZoom.textContent = zoom >= 1 ? zoom.toFixed(1) + 'x' : (1/zoom).toFixed(2) + 'x缩小';
+}
+
+function eventAtPixel(px, py) {
+  if (state.events.length === 0) return -1;
+  const li = yToLane(py);
+  if (li < 0 || li >= state.lanes.length) return -1;
+  const lane = state.lanes[li];
+  // Determine which depth row was clicked inside the lane.
+  const laneY = laneToY(li);
+  const depth = Math.floor((py - laneY - 2) / state.rowH);
+  const t = xToTime(px);
+  const pxPerT = state.canvasW / (state.viewT1 - state.viewT0);
+  const tolerance = 1 / pxPerT;
+  let lo = 0, hi = lane.events.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    const e = state.events[lane.events[mid]];
+    if (e.ts + Math.max(e.dur, tolerance) < t) lo = mid + 1; else hi = mid;
+  }
+  for (let k = lo; k < lane.events.length; k++) {
+    const ei = lane.events[k];
+    const e = state.events[ei];
+    if (e.ts > t + tolerance) break;
+    const eEnd = e.ts + Math.max(e.dur, tolerance);
+    if (e.ts <= t && eEnd >= t && (e.depth | 0) === depth) return ei;
+  }
+  return -1;
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function showTooltip(px, py, ei) {
+  const e = state.events[ei];
+  const wrap = tlCanvas.parentElement;
+  const rect = wrap.getBoundingClientRect();
+  let html = '<div class="name">' + escapeHtml(e.name) + '</div>';
+  html += '<span class="k">cat:</span> <span class="v">' + escapeHtml(e.cat || '(none)') + '</span><br>';
+  html += '<span class="k">pid/tid:</span> <span class="v">' + e.pid + ' / ' + e.tid + '</span><br>';
+  html += '<span class="k">ts:</span> <span class="v">' + e.ts + '</span><br>';
+  html += '<span class="k">dur:</span> <span class="v">' + e.dur + '</span><br>';
+  if (e.args) {
+    const keys = Object.keys(e.args);
+    if (keys.length > 0) {
+      html += '<span class="k">args:</span><br>';
+      for (const k of keys) {
+        const v = e.args[k];
+        if (v === '' || v == null) continue;
+        html += '&nbsp;&nbsp;<span class="k">' + escapeHtml(k) + ':</span> <span class="v">' + escapeHtml(String(v)) + '</span><br>';
+      }
+    }
+  }
+  tooltip.innerHTML = html;
+  tooltip.style.display = 'block';
+  const tw = tooltip.offsetWidth, th = tooltip.offsetHeight;
+  let x = px + 14, y = py + 14;
+  if (x + tw > rect.width - 8) x = px - tw - 14;
+  if (y + th > rect.height - 8) y = py - th - 14;
+  tooltip.style.left = Math.max(4, x) + 'px';
+  tooltip.style.top = Math.max(4, y) + 'px';
+}
+function hideTooltip() { tooltip.style.display = 'none'; }
+
+// ---- Mouse: drag = area selection (Perfetto convention); Shift+drag = pan ----
+
+tlCanvas.addEventListener('mousedown', e => {
+  if (e.button !== 0) return;
+  const r = tlCanvas.getBoundingClientRect();
+  const px = e.clientX - r.left, py = e.clientY - r.top;
+  state.dragStartX = px;
+  state.dragStartY = py;
+  if (e.shiftKey) {
+    state.mouseMode = 'pan';
+    state.dragStartT0 = state.viewT0;
+    state.dragStartT1 = state.viewT1;
+    state.dragStartViewY = state.viewY;
+    tlCanvas.style.cursor = 'grabbing';
+  } else {
+    state.mouseMode = 'select';
+    const t = xToTime(px);
+    state.selection = { t0: t, t1: t };
+    tlCanvas.style.cursor = 'crosshair';
+  }
+  hideTooltip();
+  e.preventDefault();
+});
+
+tlCanvas.addEventListener('mousemove', e => {
+  const r = tlCanvas.getBoundingClientRect();
+  const px = e.clientX - r.left, py = e.clientY - r.top;
+
+  if (state.mouseMode === 'pan') {
+    const dx = px - state.dragStartX;
+    const dy = py - state.dragStartY;
+    const span = state.dragStartT1 - state.dragStartT0;
+    const dt = -dx * span / state.canvasW;
+    state.viewT0 = state.dragStartT0 + dt;
+    state.viewT1 = state.dragStartT1 + dt;
+    state.viewY = Math.max(0, Math.min(state.dragStartViewY - dy,
+      Math.max(0, state.totalH - state.canvasH)));
+    hideTooltip();
+    render();
+    return;
+  }
+
+  if (state.mouseMode === 'select') {
+    const t0 = xToTime(state.dragStartX);
+    const t1 = xToTime(px);
+    state.selection = { t0: Math.min(t0, t1), t1: Math.max(t0, t1) };
+    const dt = state.selection.t1 - state.selection.t0;
+    stHover.textContent = '框选 Δt = ' + formatT(dt);
+    stCursor.textContent = formatT(t1);
+    hideTooltip();
+    render();
+    return;
+  }
+
+  // Idle hover
+  const t = xToTime(px);
+  stCursor.textContent = formatT(t);
+  const ei = eventAtPixel(px, py);
+  if (ei !== state.hoverEvent) {
+    state.hoverEvent = ei;
+    render();
+  }
+  if (ei >= 0) {
+    const ev = state.events[ei];
+    stHover.textContent = ev.name + '  [ts=' + ev.ts + ', dur=' + ev.dur + ']';
+    showTooltip(px, py, ei);
+  } else {
+    stHover.textContent = '—';
+    hideTooltip();
+  }
+});
+
+tlCanvas.addEventListener('mouseleave', () => {
+  if (state.mouseMode === 'none') {
+    state.hoverEvent = -1;
+    hideTooltip();
+    stHover.textContent = '—';
+    render();
+  }
+});
+
+window.addEventListener('mouseup', e => {
+  if (state.mouseMode === 'none') return;
+  const r = tlCanvas.getBoundingClientRect();
+  const px = e.clientX - r.left, py = e.clientY - r.top;
+  const moved = Math.abs(px - state.dragStartX) + Math.abs(py - state.dragStartY);
+  const prevMode = state.mouseMode;
+  state.mouseMode = 'none';
+  tlCanvas.style.cursor = 'crosshair';
+
+  if (prevMode === 'pan') return;
+
+  // prevMode === 'select'
+  if (moved < 4) {
+    state.selection = null;
+    const ei = eventAtPixel(px, py);
+    if (ei >= 0) {
+      state.selectedEvent = ei;
+      const ev = state.events[ei];
+      const sn = ev.args && ev.args.sn;
+      state.selectedSn = (sn !== undefined) ? sn : null;
+    } else {
+      state.selectedEvent = -1;
+      state.selectedSn = null;
+    }
+    render();
+    return;
+  }
+
+  if (state.selection) {
+    const dt = state.selection.t1 - state.selection.t0;
+    stHover.textContent = '框选范围 Δt = ' + formatT(dt);
+  }
+  render();
+});
+
+// ---- Wheel: vertical scroll by default; Ctrl/Meta + wheel = zoom ----
+tlCanvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  const r = tlCanvas.getBoundingClientRect();
+  const px = e.clientX - r.left;
+  if (e.ctrlKey || e.metaKey) {
+    const factor = e.deltaY > 0 ? 1.2 : 1 / 1.2;
+    zoomAt(px, factor);
+  } else if (e.shiftKey) {
+    const span = state.viewT1 - state.viewT0;
+    panTime(e.deltaY * span / state.canvasW);
+  } else {
+    panY(e.deltaY);
+  }
+  hideTooltip();
+  render();
+}, { passive: false });
+
+// ---- Keyboard: WASD navigation (Perfetto convention) ----
+window.addEventListener('keydown', e => {
+  if (document.activeElement === searchInput) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const span = state.viewT1 - state.viewT0;
+  const k = e.key.toLowerCase();
+  const PAN_FRAC = 0.1;
+  const ZOOM_FAC = 1.2;
+  switch (k) {
+    case 'w':
+      zoomAt(state.canvasW / 2, 1 / ZOOM_FAC); render(); e.preventDefault(); break;
+    case 's':
+      zoomAt(state.canvasW / 2, ZOOM_FAC); render(); e.preventDefault(); break;
+    case 'a':
+      panTime(-span * PAN_FRAC); render(); e.preventDefault(); break;
+    case 'd':
+      panTime(span * PAN_FRAC); render(); e.preventDefault(); break;
+    case 'f':
+      if (state.selectedEvent >= 0) {
+        const ev = state.events[state.selectedEvent];
+        const dur = Math.max(ev.dur, 1);
+        const center = ev.ts + dur / 2;
+        const half = Math.max(dur * 2, (state.viewT1 - state.viewT0) / 8);
+        state.viewT0 = center - half;
+        state.viewT1 = center + half;
+      } else if (state.selection) {
+        const pad = (state.selection.t1 - state.selection.t0) * 0.05;
+        state.viewT0 = state.selection.t0 - pad;
+        state.viewT1 = state.selection.t1 + pad;
+      } else {
+        fitAll();
+      }
+      render(); e.preventDefault(); break;
+    case '0':
+      fitAll(); render(); e.preventDefault(); break;
+    case ',':
+      jumpEvent(-1); render(); e.preventDefault(); break;
+    case '.':
+      jumpEvent(+1); render(); e.preventDefault(); break;
+    case 'escape':
+      state.selection = null;
+      state.selectedEvent = -1;
+      state.selectedSn = null;
+      render(); break;
+    case '?':
+      helpBox.classList.toggle('show'); e.preventDefault(); break;
+  }
+});
+
+function jumpEvent(dir) {
+  if (state.selectedEvent < 0) return;
+  const ev = state.events[state.selectedEvent];
+  const li = state.laneMap.get(ev.pid + '|' + ev.tid);
+  if (li === undefined) return;
+  const lane = state.lanes[li];
+  let idx = -1;
+  for (let i = 0; i < lane.events.length; i++) {
+    if (lane.events[i] === state.selectedEvent) { idx = i; break; }
+  }
+  if (idx < 0) return;
+  const nextIdx = idx + dir;
+  if (nextIdx < 0 || nextIdx >= lane.events.length) return;
+  const nextEi = lane.events[nextIdx];
+  state.selectedEvent = nextEi;
+  const nextEv = state.events[nextEi];
+  const sn = nextEv.args && nextEv.args.sn;
+  state.selectedSn = (sn !== undefined) ? sn : null;
+  if (nextEv.ts < state.viewT0 || nextEv.ts > state.viewT1) {
+    const span = state.viewT1 - state.viewT0;
+    state.viewT0 = nextEv.ts - span / 2;
+    state.viewT1 = nextEv.ts + span / 2;
+  }
+}
+
+$('btnFit').addEventListener('click', () => { fitAll(); render(); });
+$('btnZoomIn').addEventListener('click', () => { zoomAt(state.canvasW / 2, 1 / 1.3); render(); });
+$('btnZoomOut').addEventListener('click', () => { zoomAt(state.canvasW / 2, 1.3); render(); });
+$('btnHelp').addEventListener('click', () => helpBox.classList.toggle('show'));
+document.addEventListener('click', e => {
+  if (!helpBox.contains(e.target) && e.target.id !== 'btnHelp') helpBox.classList.remove('show');
+});
+
+let searchTimer = null;
+searchInput.addEventListener('input', () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    const q = searchInput.value.trim();
+    if (!q) {
+      state.searchRe = null;
+      searchCount.textContent = '';
+    } else {
+      try {
+        state.searchRe = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+        let n = 0;
+        for (const e of state.events) {
+          if (state.searchRe.test(e.name)) n++;
+          else if (e.args && ((e.args.sn !== undefined && state.searchRe.test(String(e.args.sn))) ||
+                               (e.args.pc !== undefined && state.searchRe.test(String(e.args.pc))))) n++;
+        }
+        searchCount.textContent = n.toLocaleString() + ' 匹配';
+      } catch (err) {
+        state.searchRe = null;
+        searchCount.textContent = '错误';
+      }
+    }
+    render();
+  }, 150);
+});
+
+// Auto-load embedded trace if present (from embed_trace.py merge).
+(function init() {
+  const embed = document.getElementById('embedded-trace');
+  if (embed && embed.textContent.trim()) {
+    try {
+      const data = JSON.parse(embed.textContent);
+      ingest(data);
+      empty.style.display = 'none';
+      fitAll();
+      render();
+      resizeCanvases();
+    } catch (e) { console.error('Embedded trace parse error:', e); }
+  }
+})();
+
+resizeCanvases();
+render();
+</script>
+</body>
+</html>
